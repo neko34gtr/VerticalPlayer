@@ -502,6 +502,41 @@ namespace VerticalPlayer.Dashcam
             }
         }
 
+        // ---- 表示サイズ連動（ドラレコ専用） ----
+        // ONの間、フロント倍率の変更にリア倍率・地図(通知)倍率が追随する。
+        // 基準: フロント=オリジナル(1.0x)のとき リア0.25x / 通知1.0x。フロント1.5x以上は リア0.5x / 通知1.5x が上限。
+        // フロント1.0x未満は最小(リア0.115x / 通知0.75x)。
+
+        /// <summary>表示サイズ連動のON/OFF（永続化対象。AppSettings.DashcamSizeLinkedと対応）。</summary>
+        public bool SizeLinkedSetting
+        {
+            get => SizeLinkCheck.IsChecked == true;
+            set => SizeLinkCheck.IsChecked = value;
+        }
+
+        private static void GetLinkedSizes(double front, out double rear, out double notice)
+        {
+            if (front >= 1.5 - 1e-6) { rear = 0.5; notice = 1.5; }
+            else if (front >= 1.0 - 1e-6) { rear = 0.25; notice = 1.0; }
+            else { rear = DefaultRearZoomScale; notice = 0.75; }
+        }
+
+        private void ApplySizeLink()
+        {
+            if (SizeLinkCheck == null || SizeLinkCheck.IsChecked != true) return;
+            GetLinkedSizes(ZoomScale, out double rear, out double notice);
+            RearZoomScale = rear;            // 最寄りの選択肢へ（ApplyRearPipSizeはコンボのSelectionChangedで実行）
+            MapInfoScaleSetting = notice;    // SetLayout＋コンボ選択の同期
+        }
+
+        private void SizeLinkCheck_Changed(object sender, RoutedEventArgs e)
+        {
+            // 設定復元などコード側の変更では適用しない（保存済みのリア/地図倍率を壊さないため）
+            if (SizeLinkCheck.IsChecked != true) return;
+            if (!(SizeLinkCheck.IsMouseOver || SizeLinkCheck.IsKeyboardFocusWithin)) return;
+            ApplySizeLink();
+        }
+
         /// <summary>
         /// 画面内の非動画UI（上部ツールバー・下部コントロールバー・加速度チャート）の実際の合計高さを動的に取得します。
         /// </summary>
@@ -1794,17 +1829,20 @@ namespace VerticalPlayer.Dashcam
             nameof(SpeedOsdCheck) => "車速OSD",
             nameof(DnnEnabledCheck) => "AI（超解像）",
             nameof(RearLinkedCheck) => "リア追従",
+            nameof(SizeLinkCheck) => "表示サイズ連動",
             _ => controlName,
         };
 
         private void InitializeMenuUi()
         {
             foreach (var cb in MenuCombos) cb.SelectionChanged += MenuCombo_SelectionChanged;
-            foreach (var ck in new[] { SpeedOsdCheck, DnnEnabledCheck, RearLinkedCheck })
+            foreach (var ck in new[] { SpeedOsdCheck, DnnEnabledCheck, RearLinkedCheck, SizeLinkCheck })
             {
                 ck.Checked += MenuCheck_Changed;
                 ck.Unchecked += MenuCheck_Changed;
             }
+            SizeLinkCheck.Checked += SizeLinkCheck_Changed;
+            InitializeHoverMenu();
 
             // 外側クリックで閉じる（Previewなのでコントロールが処理済みのクリックも拾う）。Escでも閉じる。
             AddHandler(PreviewMouseDownEvent, new System.Windows.Input.MouseButtonEventHandler(Menu_PreviewMouseDown), true);
@@ -1829,13 +1867,83 @@ namespace VerticalPlayer.Dashcam
         private void PopoverButton_Click(object sender, RoutedEventArgs e)
         {
             if (sender is not FrameworkElement fe || fe.Tag is not string name || FindName(name) is not Popup popup) return;
-            bool wasOpen = popup.IsOpen;
-            CloseAllPopovers(); // 排他: 他のポップオーバーが開いていれば閉じてから切り替える
-            if (!wasOpen)
+            // ホバーで既に開いている場合、クリックでは閉じない（閉じるのはマウスが離れた時/外側クリック/Esc）。
+            // マウスが乗っていない(キーボード操作)ときだけ、従来どおりトグルで閉じられる。
+            if (popup.IsOpen)
             {
-                popup.IsOpen = true;
-                UpdatePopoverButtonStates();
+                if (!fe.IsMouseOver) CloseAllPopovers();
+                return;
             }
+            CloseAllPopovers(); // 排他: 他のポップオーバーが開いていれば閉じてから切り替える
+            popup.IsOpen = true;
+            _popoverPinned = !fe.IsMouseOver; // キーボードで開いた場合は自動で閉じない
+            UpdatePopoverButtonStates();
+            StartHoverTimer();
+        }
+
+        // ---- ホバー開閉（ボタンにマウスが乗ると開き、ボタン/ポップオーバーから離れて一定時間で閉じる） ----
+
+        private const int HoverTimerIntervalMs = 50;
+        private const int HoverCloseDelayMs = 250; // ボタン→ポップオーバー間の隙間を移動する猶予を兼ねる
+        private System.Windows.Threading.DispatcherTimer? _hoverTimer;
+        private int _hoverIdleMs;
+        private bool _popoverPinned;
+
+        private (Button button, Popup popup)[] MenuPairs => new[]
+        {
+            (DisplayMenuButton, DisplayPopover),
+            (CaptureMenuButton, CapturePopover),
+            (LayoutMenuButton, LayoutPopover),
+        };
+
+        private void InitializeHoverMenu()
+        {
+            foreach (var (button, popup) in MenuPairs)
+            {
+                var p = popup;
+                button.MouseEnter += (_, _) => OpenPopoverByHover(p);
+            }
+        }
+
+        private void OpenPopoverByHover(Popup popup)
+        {
+            if (popup.IsOpen) return;
+            if (Window.GetWindow(this) is not Window w || !w.IsActive) return; // 非アクティブ時は開かない
+            if (MenuCombos.Any(cb => cb.IsDropDownOpen)) return;
+            CloseAllPopovers(); // 排他
+            popup.IsOpen = true;
+            _popoverPinned = false;
+            UpdatePopoverButtonStates();
+            StartHoverTimer();
+        }
+
+        private void StartHoverTimer()
+        {
+            _hoverIdleMs = 0;
+            if (_hoverTimer == null)
+            {
+                _hoverTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(HoverTimerIntervalMs)
+                };
+                _hoverTimer.Tick += HoverTimer_Tick;
+            }
+            _hoverTimer.Start();
+        }
+
+        private void HoverTimer_Tick(object? sender, EventArgs e)
+        {
+            var open = MenuPairs.Where(x => x.popup.IsOpen).ToList();
+            if (open.Count == 0) { _hoverTimer?.Stop(); return; }
+            if (_popoverPinned) return;
+
+            // ボタン上/ポップオーバー上、またはComboBoxのドロップダウンを開いている間は閉じない
+            bool hovered = open.Any(x => x.button.IsMouseOver || (x.popup.Child as UIElement)?.IsMouseOver == true)
+                           || MenuCombos.Any(cb => cb.IsDropDownOpen);
+            if (hovered) { _hoverIdleMs = 0; return; }
+
+            _hoverIdleMs += HoverTimerIntervalMs;
+            if (_hoverIdleMs >= HoverCloseDelayMs) CloseAllPopovers();
         }
 
         private void CloseAllPopovers()
@@ -2907,6 +3015,10 @@ namespace VerticalPlayer.Dashcam
         private void ZoomCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (PlayerFront == null) return;
+
+            // ユーザー操作（ドロップダウン/キーボード/ホイール）のときだけリア・地図倍率を連動させる
+            if (ZoomCombo.IsDropDownOpen || ZoomCombo.IsKeyboardFocusWithin || ZoomCombo.IsMouseOver)
+                ApplySizeLink();
 
             if (PlayerFront.NaturalVideoWidth > 0 && PlayerFront.NaturalVideoHeight > 0)
                 RequestWindowFit?.Invoke(PlayerFront.NaturalVideoWidth * ZoomScale, PlayerFront.NaturalVideoHeight * ZoomScale);

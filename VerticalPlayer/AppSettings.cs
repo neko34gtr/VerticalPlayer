@@ -34,6 +34,8 @@ namespace VerticalPlayer
         public double DashcamZoomScale { get; set; } = 2.0;
         /// <summary>リア(PiP)の表示倍率。リア映像の等倍(オリジナル)を1.0とした縮小倍率。既定は最小(従来のPiP既定サイズ)。</summary>
         public double DashcamRearZoomScale { get; set; } = 0.115;
+        /// <summary>ドラレコの表示サイズ連動（フロント倍率にリア倍率・地図倍率を追随させる）のON/OFF。</summary>
+        public bool DashcamSizeLinked { get; set; }
         /// <summary>リア(PiP)の位置。映像エリアの空き領域に対する比率0..1、-1=未設定(既定の左下)。</summary>
         public double DashcamRearPipX { get; set; } = -1;
         public double DashcamRearPipY { get; set; } = -1;

@@ -469,6 +469,7 @@ namespace VerticalPlayer
             DashcamView.MapInfoCornerSetting = Enum.TryParse<VerticalPlayer.Dashcam.MapInfoCorner>(s.MapInfoCorner, out var restoredCorner)
                 ? restoredCorner : VerticalPlayer.Dashcam.MapInfoCorner.BottomLeft;
             DashcamView.MapInfoScaleSetting = s.MapInfoScale;
+            DashcamView.SizeLinkedSetting = s.DashcamSizeLinked; // リア/地図倍率の復元後に設定（復元値は上書きされない）
             DashcamView.ScreenshotFormatSetting = s.ScreenshotFormat;
             DashcamView.ScreenshotComposeSetting = s.ScreenshotCompose;
             SyncScreenshotFormatCombo(); // ここを追加：通常モード側の撮影形式コンボへ反映
@@ -568,6 +569,7 @@ namespace VerticalPlayer
                 EnableOSD = DashcamView.SpeedOsdEnabled,
                 MapInfoCorner = DashcamView.MapInfoCornerSetting.ToString(),
                 MapInfoScale = DashcamView.MapInfoScaleSetting,
+                DashcamSizeLinked = DashcamView.SizeLinkedSetting,
                 ScreenshotFormat = DashcamView.ScreenshotFormatSetting,
                 ScreenshotCompose = DashcamView.ScreenshotComposeSetting,
                 DashcamFrameStepFrames = DashcamView.FrameStepFramesSetting,
@@ -1936,9 +1938,92 @@ namespace VerticalPlayer
         // ─────────────────────────────────────────────────────────────────
         // サイドパネル開閉
         // ─────────────────────────────────────────────────────────────────
-        private void Menu_Click(object sender, RoutedEventArgs e) => TogglePanel();
+        private void Menu_Click(object sender, RoutedEventArgs e)
+        {
+            bool isOpen = SidePanel.Visibility == Visibility.Visible && !_panelClosing;
+            if (isOpen)
+            {
+                // パネル内の「閉じる(✕)」は常に閉じる。ハンバーガーボタンは、ホバーで開いた状態でのクリックでは閉じず、
+                // キーボード操作（マウスが乗っていない）のときだけトグルで閉じる
+                if (!ReferenceEquals(sender, MenuButton) || !MenuButton.IsMouseOver) HidePanel();
+                return;
+            }
+            ShowPanel();
+            // キーボードで開いた場合は自動で閉じない（ホバータイマーを起動しない）
+            if (MenuButton.IsMouseOver) StartPanelHoverTimer();
+        }
 
         private void PanelOverlay_Click(object sender, MouseButtonEventArgs e) => TogglePanel();
+
+        // ---- ハンバーガーメニューのホバー開閉（通常/ドラレコ両モード共通） ----
+        private const int PanelHoverTimerIntervalMs = 50;
+        private const int PanelHoverCloseDelayMs = 300;
+        private System.Windows.Threading.DispatcherTimer? _panelHoverTimer;
+        private int _panelHoverIdleMs;
+
+        private void Menu_MouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+        {
+            if (_isFullScreen || !IsActive) return;
+            if (SidePanel.Visibility == Visibility.Visible && !_panelClosing) return; // 既に開いている
+            ShowPanel();
+            StartPanelHoverTimer();
+        }
+
+        private void StartPanelHoverTimer()
+        {
+            _panelHoverIdleMs = 0;
+            if (_panelHoverTimer == null)
+            {
+                _panelHoverTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromMilliseconds(PanelHoverTimerIntervalMs)
+                };
+                _panelHoverTimer.Tick += PanelHoverTimer_Tick;
+            }
+            _panelHoverTimer.Start();
+        }
+
+        private void PanelHoverTimer_Tick(object? sender, EventArgs e)
+        {
+            if (SidePanel.Visibility != Visibility.Visible || _panelClosing)
+            {
+                _panelHoverTimer?.Stop();
+                return;
+            }
+            // スライダーのドラッグ/ComboBoxのドロップダウン中はマウスがキャプチャされるので閉じない
+            if (IsPointerInPanelZone() || System.Windows.Input.Mouse.Captured != null)
+            {
+                _panelHoverIdleMs = 0;
+                return;
+            }
+            _panelHoverIdleMs += PanelHoverTimerIntervalMs;
+            if (_panelHoverIdleMs >= PanelHoverCloseDelayMs)
+            {
+                _panelHoverTimer?.Stop();
+                HidePanel();
+            }
+        }
+
+        // ボタンとパネルを含む矩形（隙間も範囲内）にマウスがあるか。PanelOverlayが被っていても判定できるよう座標で見る。
+        private bool IsPointerInPanelZone()
+        {
+            try
+            {
+                var pos = System.Windows.Input.Mouse.GetPosition(this);
+                System.Windows.Rect zone = System.Windows.Rect.Union(RectInWindow(SidePanel), RectInWindow(MenuButton));
+                return zone.Contains(pos);
+            }
+            catch (InvalidOperationException)
+            {
+                return true; // 座標変換できない一瞬は閉じない
+            }
+        }
+
+        private System.Windows.Rect RectInWindow(FrameworkElement fe)
+        {
+            var p = fe.TranslatePoint(new System.Windows.Point(0, 0), this);
+            return new System.Windows.Rect(p, new System.Windows.Size(fe.ActualWidth, fe.ActualHeight));
+        }
 
         // 設定ポップオーバーの開閉アニメーション用（閉じ中に再度開いた場合、古い完了通知を無視するための世代番号）
         private int _panelAnimGen;

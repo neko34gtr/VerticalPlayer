@@ -559,7 +559,7 @@
                     <!-- 左：メニューボタン + タイトル -->
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="MenuButton" Style="{StaticResource IconBtn}"
-                                Click="Menu_Click" ToolTip="設定">
+                                Click="Menu_Click" MouseEnter="Menu_MouseEnter" ToolTip="設定">
                             <Grid Width="16" Height="16">
                                 <Path Data="M0,3 H16 M0,8 H16 M0,13 H16"
                                       Stroke="{StaticResource TextPrimary}" StrokeThickness="1.8"

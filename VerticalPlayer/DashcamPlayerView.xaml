@@ -117,6 +117,12 @@
                                         <ComboBoxItem Content="4x" Tag="4"/>
                                     </ComboBox>
                                 </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="サイズ連動" Style="{StaticResource PopoverLabel}"/>
+                                    <CheckBox x:Name="SizeLinkCheck" Content="有効" Style="{StaticResource ModernCheck}"
+                          Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center"
+                          ToolTip="フロント倍率に合わせてリア倍率・地図倍率を自動調整します（オリジナル=リア0.25x/地図1.0x、1.5x以上=リア0.5x/地図1.5x が最大）"/>
+                                </StackPanel>
                                 <StackPanel x:Name="RearZoomPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,0,8">
                                     <TextBlock Text="リア倍率" Style="{StaticResource PopoverLabel}"/>
                                     <ComboBox x:Name="RearZoomCombo" Width="90" SelectionChanged="RearZoomCombo_SelectionChanged"
